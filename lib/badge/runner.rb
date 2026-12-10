@@ -1,3 +1,4 @@
+require 'tempfile'
 require 'timeout'
 require 'mini_magick'
 require 'open-uri'
@@ -94,8 +95,7 @@ module Badge
             # don't silently write PNG bytes into a .webp filename. Falls back
             # to png if the input has no recognizable extension.
             ext = icon_path.extname.downcase.delete('.')
-            result.format(ext.empty? ? 'png' : ext)
-            result.write full_path
+            convert(result, ext.empty? ? 'png' : ext).write full_path
           end
         end
         if icon_changed
@@ -203,12 +203,40 @@ module Badge
     end
 
     def composite(image, overlay, alpha_channel, gravity, geometry = nil)
-      image.composite(overlay, 'png') do |c|
+      options = proc do |c|
         c.compose "Over"
         c.alpha 'On' unless !alpha_channel
         c.gravity gravity
         c.geometry geometry if geometry
       end
+      return image.composite(overlay, 'png', &options) unless MiniMagick.imagemagick7?
+
+      # The `composite` utility swapped its base and overlay arguments in
+      # ImageMagick 7.1.2-37; the `-composite` operator has a fixed order.
+      magick('png') do |m|
+        m << image.path << overlay.path
+        options.call(m)
+        m.composite
+      end
+    end
+
+    def convert(image, format)
+      return image.format(format) unless MiniMagick.imagemagick7?
+
+      # Image#format runs the deprecated `magick convert`, whose warning (a
+      # single line since ImageMagick 7.1.2-37) makes mini_magick 4 raise.
+      magick(format) { |m| m << "#{image.path}[0]" }
+    end
+
+    # Runs `magick <arguments from the block> <tempfile>`.
+    def magick(extension)
+      output = Tempfile.new(['badge', ".#{extension}"])
+      output.close
+      MiniMagick::Tool.new('magick') do |m|
+        yield m
+        m << output.path
+      end
+      MiniMagick::Image.new(output.path, output)
     end
   end
 end

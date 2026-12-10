@@ -63,6 +63,7 @@ FAIL=0
 FAILURES=()
 
 bytes () { wc -c < "$1" | tr -d ' '; }
+dimensions () { if [ "$IM" = magick ]; then magick identify -format '%wx%h' "$1"; else identify -format '%wx%h' "$1"; fi; }
 
 ok ()  { PASS=$((PASS + 1));   printf "  \033[32m✓\033[0m  %s\n" "$1"; }
 bad () { FAIL=$((FAIL + 1)); FAILURES+=("$1")
@@ -78,16 +79,19 @@ run_case () {
 
   cp "$REPO/assets/$fixture" "$target"
   local before; before=$(bytes "$target")
+  local size_before; size_before=$(dimensions "$target")
 
   local out rc
   out=$(cd "$WORK" && bundle exec "$BADGE" "$@" --glob "/$target_name" 2>&1)
   rc=$?
   local after; after=$(bytes "$target" 2>/dev/null || echo 0)
+  local size_after; size_after=$(dimensions "$target" 2>/dev/null)
   local info; info=$(file --brief "$target")
 
   if   [ "$rc" -ne 0 ];                        then bad "$label" "exit=$rc"
   elif ! echo "$out"  | grep -q 'Badged';      then bad "$label" "no 'Badged' in output"
   elif [ "$before" = "$after" ];               then bad "$label" "bytes unchanged"
+  elif [ "$size_before" != "$size_after" ];    then bad "$label" "size drift: $size_before -> $size_after"
   elif ! echo "$info" | grep -q "$expected";   then bad "$label" "format drift: $info"
   else
     ok "$label"
@@ -106,16 +110,19 @@ run_case_abs () {
 
   cp "$src" "$target"
   local before; before=$(bytes "$target")
+  local size_before; size_before=$(dimensions "$target")
 
   local out rc
   out=$(cd "$WORK" && bundle exec "$BADGE" "$@" --glob "/out.$ext" 2>&1)
   rc=$?
   local after; after=$(bytes "$target" 2>/dev/null || echo 0)
+  local size_after; size_after=$(dimensions "$target" 2>/dev/null)
   local info; info=$(file --brief "$target")
 
   if   [ "$rc" -ne 0 ];                      then bad "$label" "exit=$rc"
   elif ! echo "$out"  | grep -q 'Badged';    then bad "$label" "no 'Badged' in output"
   elif [ "$before" = "$after" ];             then bad "$label" "bytes unchanged"
+  elif [ "$size_before" != "$size_after" ];  then bad "$label" "size drift: $size_before -> $size_after"
   elif ! echo "$info" | grep -q "$expected"; then bad "$label" "format drift: $info"
   else
     ok "$label"
