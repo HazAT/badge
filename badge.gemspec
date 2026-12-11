@@ -21,6 +21,7 @@ Gem::Specification.new do |spec|
   spec.require_paths = ["lib"]
 
   spec.add_dependency 'fastlane', '>= 2.0'
-  spec.add_dependency('mini_magick', '>= 4.9.4', '< 5.0.0') # to add badge image on app icon
+  # 5.0.x has no MiniMagick.graphicsmagick= for the GraphicsMagick fallback in Runner#check_tools!.
+  spec.add_dependency('mini_magick', '>= 4.9.4', '!= 5.0.0', '!= 5.0.1', '< 6.0.0') # to add badge image on app icon
 
 end
