@@ -157,7 +157,9 @@ module Badge
       UI.verbose "Trying to load image from shields.io. Timeout: #{Badge.shield_io_timeout}s".blue
       UI.verbose "URL: #{url}".blue
 
-      MiniMagick::Image.open(url)
+      # mini_magick 5 no longer validates in Image.open, and the caller rescues
+      # MiniMagick::Invalid to retry or skip a broken shields.io response.
+      MiniMagick::Image.open(url).tap(&:validate!)
     end
 
     def check_tools!
@@ -170,7 +172,11 @@ module Badge
           @@rsvg_enabled = false
         end
         return if `which convert`.include?('convert')
-        return if `which gm`.include?('gm')
+        if `which gm`.include?('gm')
+          # mini_magick 5 no longer falls back to GraphicsMagick on its own.
+          MiniMagick.graphicsmagick = true if MiniMagick.respond_to?(:graphicsmagick=)
+          return
+        end
 
         UI.error("You have to install ImageMagick or GraphicsMagick to use `badge`")
         UI.error("")
