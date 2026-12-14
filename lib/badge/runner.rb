@@ -229,13 +229,46 @@ module Badge
       end
     end
 
+    # How GraphicsMagick is selected differs by mini_magick version:
+    #   4.x    MiniMagick.graphicsmagick?
+    #   5.1+   MiniMagick.graphicsmagick config flag
+    #   5.0.x  only via cli_prefix "gm" (the flag didn't exist yet)
+    def graphicsmagick?
+      return MiniMagick.graphicsmagick? if MiniMagick.respond_to?(:graphicsmagick?)
+      return true if MiniMagick.respond_to?(:graphicsmagick) && MiniMagick.graphicsmagick
+      Array(MiniMagick.cli_prefix).include?('gm')
+    end
+
+    # Draws +overlay+ on top of +image+ and returns the result as a new PNG
+    # image the same size as +image+.
+    #
+    # On ImageMagick we don't use MiniMagick::Image#composite (the standalone
+    # `composite` tool): on ImageMagick 7 its output takes the overlay's size
+    # when the overlay is smaller than the base, which cropped icons down to
+    # the shield. `convert base overlay -composite` always keeps the base size.
+    # GraphicsMagick's `convert` has no -composite, so it keeps the old path.
     def composite(image, overlay, alpha_channel, gravity, geometry = nil)
-      image.composite(overlay, 'png') do |c|
-        c.compose "Over"
-        c.alpha 'On' unless !alpha_channel
-        c.gravity gravity
-        c.geometry geometry if geometry
+      if graphicsmagick?
+        return image.composite(overlay, 'png') do |c|
+          c.compose "Over"
+          c.alpha 'On' if alpha_channel
+          c.gravity gravity
+          c.geometry geometry if geometry
+        end
       end
+
+      output = MiniMagick::Utilities.tempfile('.png')
+      convert_tool do |c|
+        c << image.path
+        c << overlay.path
+        c << '-alpha' << 'On' if alpha_channel
+        c << '-gravity' << gravity
+        c << '-geometry' << geometry if geometry
+        c << '-compose' << 'Over'
+        c << '-composite'
+        c << "png:#{output.path}"
+      end
+      MiniMagick::Image.new(output.path, output)
     end
   end
 end

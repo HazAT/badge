@@ -64,6 +64,13 @@ FAILURES=()
 
 bytes () { wc -c < "$1" | tr -d ' '; }
 
+# Pixel dimensions of the first frame, e.g. "175x175". Badging must never
+# change the icon's size.
+dims () {
+  if [ "$IM" = magick ]; then magick identify -format '%wx%h' "$1[0]"
+  else identify -format '%wx%h' "$1[0]"; fi 2>/dev/null
+}
+
 ok ()  { PASS=$((PASS + 1));   printf "  \033[32m✓\033[0m  %s\n" "$1"; }
 bad () { FAIL=$((FAIL + 1)); FAILURES+=("$1")
          printf "  \033[31m✗\033[0m  %s\n       %s\n" "$1" "${2:-}"; }
@@ -78,17 +85,20 @@ run_case () {
 
   cp "$REPO/assets/$fixture" "$target"
   local before; before=$(bytes "$target")
+  local size_before; size_before=$(dims "$target")
 
   local out rc
   out=$(cd "$WORK" && bundle exec "$BADGE" "$@" --glob "/$target_name" 2>&1)
   rc=$?
   local after; after=$(bytes "$target" 2>/dev/null || echo 0)
   local info; info=$(file --brief "$target")
+  local size_after; size_after=$(dims "$target")
 
   if   [ "$rc" -ne 0 ];                        then bad "$label" "exit=$rc"
   elif ! echo "$out"  | grep -q 'Badged';      then bad "$label" "no 'Badged' in output"
   elif [ "$before" = "$after" ];               then bad "$label" "bytes unchanged"
   elif ! echo "$info" | grep -q "$expected";   then bad "$label" "format drift: $info"
+  elif [ "$size_before" != "$size_after" ]; then bad "$label" "size changed: $size_before -> $size_after"
   else
     ok "$label"
     cp "$target" "$OUTDIR/$(echo "$label" | tr -c '[:alnum:].' '_').${target_name##*.}"
@@ -106,17 +116,20 @@ run_case_abs () {
 
   cp "$src" "$target"
   local before; before=$(bytes "$target")
+  local size_before; size_before=$(dims "$target")
 
   local out rc
   out=$(cd "$WORK" && bundle exec "$BADGE" "$@" --glob "/out.$ext" 2>&1)
   rc=$?
   local after; after=$(bytes "$target" 2>/dev/null || echo 0)
   local info; info=$(file --brief "$target")
+  local size_after; size_after=$(dims "$target")
 
   if   [ "$rc" -ne 0 ];                      then bad "$label" "exit=$rc"
   elif ! echo "$out"  | grep -q 'Badged';    then bad "$label" "no 'Badged' in output"
   elif [ "$before" = "$after" ];             then bad "$label" "bytes unchanged"
   elif ! echo "$info" | grep -q "$expected"; then bad "$label" "format drift: $info"
+  elif [ "$size_before" != "$size_after" ]; then bad "$label" "size changed: $size_before -> $size_after"
   else
     ok "$label"
     cp "$target" "$OUTDIR/$(echo "$label" | tr -c '[:alnum:].' '_').$ext"
@@ -208,14 +221,17 @@ cat > "$CAT/Contents.json" <<'JSON'
 }
 JSON
 before=$(bytes "$CAT/AppIcon-1024.png")
+size_before=$(dims "$CAT/AppIcon-1024.png")
 out=$(cd "$WORK/fake-project" && bundle exec "$BADGE" --shield "catalog-1.0-green" --no_badge 2>&1)
 rc=$?
 after=$(bytes "$CAT/AppIcon-1024.png")
-if [ "$rc" -eq 0 ] && echo "$out" | grep -q 'Badged' && [ "$before" != "$after" ]; then
+size_after=$(dims "$CAT/AppIcon-1024.png")
+if [ "$rc" -eq 0 ] && echo "$out" | grep -q 'Badged' && [ "$before" != "$after" ] \
+   && [ "$size_before" = "$size_after" ]; then
   ok "IconCatalog autodetect (single-size)"
   cp "$CAT/AppIcon-1024.png" "$OUTDIR/catalog-single-size.png"
 else
-  bad "IconCatalog autodetect (single-size)" "$(echo "$out" | tail -3)"
+  bad "IconCatalog autodetect (single-size)" "size: $size_before -> $size_after; $(echo "$out" | tail -3)"
 fi
 
 # --- summary ------------------------------------------------------------------
