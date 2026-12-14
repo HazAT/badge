@@ -94,8 +94,7 @@ module Badge
             # don't silently write PNG bytes into a .webp filename. Falls back
             # to png if the input has no recognizable extension.
             ext = icon_path.extname.downcase.delete('.')
-            result.format(ext.empty? ? 'png' : ext)
-            result.write full_path
+            write_image(result, full_path, ext.empty? ? 'png' : ext)
           end
         end
         if icon_changed
@@ -202,13 +201,74 @@ module Badge
       result = composite(icon, badge, alpha_channel, badge_gravity || "SouthEast")
     end
 
-    def composite(image, overlay, alpha_channel, gravity, geometry = nil)
-      image.composite(overlay, 'png') do |c|
-        c.compose "Over"
-        c.alpha 'On' unless !alpha_channel
-        c.gravity gravity
-        c.geometry geometry if geometry
+    # Writes +image+ to +path+ encoded as +format+ (png, webp, jpg, ...).
+    #
+    # We don't use MiniMagick::Image#format here: on mini_magick 4.x it always
+    # shells out to `convert`, which becomes `magick convert` on ImageMagick 7.
+    # Recent IM7 releases print a one-line deprecation warning for that, and
+    # mini_magick 4.x crashes while stripping it from stderr
+    # (`undefined method 'join' for nil`).
+    def write_image(image, path, format)
+      convert_tool do |convert|
+        convert << image.path
+        convert << "#{format}:#{path}"
       end
+    end
+
+    # Yields the tool for a plain `convert`-style command.
+    def convert_tool(&block)
+      if MiniMagick.respond_to?(:convert)
+        # mini_magick >= 5 already runs `magick` on IM7 and `convert` on IM6.
+        MiniMagick.convert(&block)
+      elsif MiniMagick.imagemagick7?
+        # mini_magick 4.x on IM7: call `magick` directly, not `magick convert`.
+        MiniMagick::Tool::Magick.new(&block)
+      else
+        # mini_magick 4.x on IM6 or GraphicsMagick.
+        MiniMagick::Tool::Convert.new(&block)
+      end
+    end
+
+    # How GraphicsMagick is selected differs by mini_magick version:
+    #   4.x    MiniMagick.graphicsmagick?
+    #   5.1+   MiniMagick.graphicsmagick config flag
+    #   5.0.x  only via cli_prefix "gm" (the flag didn't exist yet)
+    def graphicsmagick?
+      return MiniMagick.graphicsmagick? if MiniMagick.respond_to?(:graphicsmagick?)
+      return true if MiniMagick.respond_to?(:graphicsmagick) && MiniMagick.graphicsmagick
+      Array(MiniMagick.cli_prefix).include?('gm')
+    end
+
+    # Draws +overlay+ on top of +image+ and returns the result as a new PNG
+    # image the same size as +image+.
+    #
+    # On ImageMagick we don't use MiniMagick::Image#composite (the standalone
+    # `composite` tool): on ImageMagick 7 its output takes the overlay's size
+    # when the overlay is smaller than the base, which cropped icons down to
+    # the shield. `convert base overlay -composite` always keeps the base size.
+    # GraphicsMagick's `convert` has no -composite, so it keeps the old path.
+    def composite(image, overlay, alpha_channel, gravity, geometry = nil)
+      if graphicsmagick?
+        return image.composite(overlay, 'png') do |c|
+          c.compose "Over"
+          c.alpha 'On' if alpha_channel
+          c.gravity gravity
+          c.geometry geometry if geometry
+        end
+      end
+
+      output = MiniMagick::Utilities.tempfile('.png')
+      convert_tool do |c|
+        c << image.path
+        c << overlay.path
+        c << '-alpha' << 'On' if alpha_channel
+        c << '-gravity' << gravity
+        c << '-geometry' << geometry if geometry
+        c << '-compose' << 'Over'
+        c << '-composite'
+        c << "png:#{output.path}"
+      end
+      MiniMagick::Image.new(output.path, output)
     end
   end
 end
