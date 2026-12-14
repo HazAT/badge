@@ -94,8 +94,7 @@ module Badge
             # don't silently write PNG bytes into a .webp filename. Falls back
             # to png if the input has no recognizable extension.
             ext = icon_path.extname.downcase.delete('.')
-            result.format(ext.empty? ? 'png' : ext)
-            result.write full_path
+            write_image(result, full_path, ext.empty? ? 'png' : ext)
           end
         end
         if icon_changed
@@ -200,6 +199,34 @@ module Badge
 
       badge.resize "#{icon.width}x#{icon.height}"
       result = composite(icon, badge, alpha_channel, badge_gravity || "SouthEast")
+    end
+
+    # Writes +image+ to +path+ encoded as +format+ (png, webp, jpg, ...).
+    #
+    # We don't use MiniMagick::Image#format here: on mini_magick 4.x it always
+    # shells out to `convert`, which becomes `magick convert` on ImageMagick 7.
+    # Recent IM7 releases print a one-line deprecation warning for that, and
+    # mini_magick 4.x crashes while stripping it from stderr
+    # (`undefined method 'join' for nil`).
+    def write_image(image, path, format)
+      convert_tool do |convert|
+        convert << image.path
+        convert << "#{format}:#{path}"
+      end
+    end
+
+    # Yields the tool for a plain `convert`-style command.
+    def convert_tool(&block)
+      if MiniMagick.respond_to?(:convert)
+        # mini_magick >= 5 already runs `magick` on IM7 and `convert` on IM6.
+        MiniMagick.convert(&block)
+      elsif MiniMagick.imagemagick7?
+        # mini_magick 4.x on IM7: call `magick` directly, not `magick convert`.
+        MiniMagick::Tool::Magick.new(&block)
+      else
+        # mini_magick 4.x on IM6 or GraphicsMagick.
+        MiniMagick::Tool::Convert.new(&block)
+      end
     end
 
     def composite(image, overlay, alpha_channel, gravity, geometry = nil)
